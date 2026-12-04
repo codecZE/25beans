@@ -27,6 +27,6 @@ Run `npm run typecheck` to check the Worker and `npm test` with the local site r
 
 ## Running the café
 
-- **Menu.** The initial menu uses the published drinks prices in Bhutanese ngultrum. Pastries and signature food say “Ask in café” until a staff member sets a price in the dashboard. Staff can also mark a menu option sold out.
-- **Orders.** Customers enter a table number for table service or give an address and phone number for delivery. Staff add the delivery fee when confirming a delivery. The customer’s tracking link shows the fee and status as the order progresses.
+- **Menu.** The initial menu uses the published drinks prices in Bhutanese ngultrum. Pastries and signature food say “Ask in café” until a staff member sets a price in the dashboard. In **Staff → Menu**, upload a JPEG, PNG or WebP for the printed menu or for an individual item. Item pictures apply to every option for that item. Removing an upload restores the original picture if there was one. Update listed prices in the editor when the printed menu changes.
+- **Orders.** Customers can order at their table immediately or choose a date and time in Bhutan for a table pre-order. Table numbers are optional for pre-orders. The requested time appears for staff and on the customer’s tracking page. Delivery customers provide an address and phone number, and staff enter the fee at confirmation.
 - **Functions.** Staff send a quote through the dashboard. The customer reviews and responds from their tracking link, then staff confirm the booking. Orders and function requests are handled in the dashboard.

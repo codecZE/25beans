@@ -29,8 +29,11 @@ import { api, errorText, money, RequestError } from './api';
         @if (error()) { <p class="notice error" role="alert">{{ error() }}</p> }
         @if (order(); as item) {
           <div class="panel">
-            <p class="eyebrow">{{ item.mode === 'table' ? 'Table service' : 'Delivery' }}</p>
+            <p class="eyebrow">{{ item.scheduled_for ? 'Table pre-order' : (item.mode === 'table' ? 'Table service' : 'Delivery') }}</p>
             <h2 aria-live="polite">{{ orderLabels[item.status] }}</h2>
+            @if (item.scheduled_for; as scheduled) {
+              <p>Requested for <time [attr.datetime]="scheduled + '+06:00'">{{ scheduled.replace('T', ' at ') }} (Bhutan time)</time></p>
+            }
             @if (item.status !== 'cancelled') {
               <ol class="status-flow" aria-label="Order progress">
                 @for (status of orderFlows[item.mode]; track status; let index = $index) {

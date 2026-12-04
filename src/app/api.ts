@@ -6,10 +6,11 @@ export class RequestError extends Error {
 }
 
 export async function api<T>(path: string, method = 'GET', payload?: unknown): Promise<T> {
+  const image = payload instanceof Blob;
   const response = await fetch('/api/' + path, {
     method,
-    headers: payload === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: payload === undefined ? undefined : JSON.stringify(payload),
+    headers: payload === undefined ? undefined : { 'Content-Type': image ? payload.type : 'application/json' },
+    body: image ? payload : JSON.stringify(payload),
     cache: 'no-store'
   }).catch(() => { throw new Error('Could not reach the café. Check your connection and try again.'); });
   const result = await response.json().catch(() => null);

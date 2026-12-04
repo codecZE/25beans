@@ -1,5 +1,9 @@
 export const categories = ['Espresso', 'Tea', 'Non-coffee', 'Pastry', 'Signature food'] as const;
 
+export const menuPhotoLimit = 450 * 1024;
+export const menuPhotoRoute = '/api/menu-images/';
+export const originalMenuPhoto = '/images/menu.webp';
+
 export interface MenuOption {
   id: string;
   item_id: string;
@@ -10,6 +14,26 @@ export interface MenuOption {
   available: 0 | 1;
   image: string | null;
   description: string | null;
+}
+
+export interface MenuEditorData {
+  options: MenuOption[];
+  printedImage: string;
+}
+
+export function groupMenu(options: MenuOption[], category: MenuOption['category']) {
+  const items = new Map<string, { id: string; name: string; image: string | null; options: MenuOption[] }>();
+  for (const option of options) {
+    if (option.category !== category) continue;
+    const item = items.get(option.item_id) ?? { id: option.item_id, name: option.name, image: option.image, options: [] };
+    item.options.push(option);
+    items.set(item.id, item);
+  }
+  return [...items.values()];
+}
+
+export function bhutanLocalTime() {
+  return new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 16);
 }
 
 export const orderFlows = {
@@ -55,6 +79,7 @@ export interface OrderTracking {
   items: OrderLine[];
   subtotal: number;
   delivery_fee: number | null;
+  scheduled_for: string | null;
   created_at: number;
 }
 

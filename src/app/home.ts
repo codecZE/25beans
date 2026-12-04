@@ -1,15 +1,8 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { categories, type MenuOption } from '../../shared/models';
+import { categories, groupMenu, menuPhotoRoute, type MenuOption } from '../../shared/models';
 import { api, Cart, errorText, money } from './api';
-
-interface MenuItem {
-  id: string;
-  name: string;
-  image: string | null;
-  options: MenuOption[];
-}
 
 @Component({
   template: `
@@ -35,7 +28,7 @@ interface MenuItem {
             <p class="eyebrow">Drink &amp; food</p>
             <h2 id="menu-title">The menu</h2>
           </div>
-          <a class="text-link" href="/images/menu.webp" target="_blank" rel="noopener">View the printed menu</a>
+          <a class="text-link" [href]="printedMenu" target="_blank" rel="noopener">View the printed menu</a>
         </div>
         <div class="category-bar" aria-label="Menu categories">
           @for (category of categories; track category) {
@@ -118,17 +111,9 @@ export class Home {
   protected readonly feedback = signal('');
   protected readonly cart = inject(Cart);
   protected readonly money = money;
+  protected readonly printedMenu = menuPhotoRoute + 'printed';
 
-  protected readonly items = computed(() => {
-    const items = new Map<string, MenuItem>();
-    for (const option of this.menu()) {
-      if (option.category !== this.selected()) continue;
-      const item = items.get(option.item_id) ?? { id: option.item_id, name: option.name, image: option.image, options: [] };
-      item.options.push(option);
-      items.set(item.id, item);
-    }
-    return [...items.values()];
-  });
+  protected readonly items = computed(() => groupMenu(this.menu(), this.selected()));
   protected readonly featured = computed(() => this.items().filter(item => item.image));
   protected readonly remaining = computed(() => this.items().filter(item => !item.image));
 

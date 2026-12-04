@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "25beans",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "e6ad5ed3-4e96-4c07-b1e4-4a88527e8304",
       "migrations_dir": "migrations"
     }
   ],

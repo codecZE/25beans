@@ -1,7 +1,7 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import type { MenuOption, OrderMode } from '../../shared/models';
+import { bhutanLocalTime, type MenuOption, type OrderMode } from '../../shared/models';
 import { api, Cart, errorText, money, RequestError, Submission } from './api';
 
 @Component({
@@ -33,11 +33,27 @@ import { api, Cart, errorText, money, RequestError, Submission } from './api';
                 <label>Delivery address <textarea name="address" autocomplete="street-address" [(ngModel)]="address" required maxlength="300" rows="2"></textarea></label>
                 <p class="form-help">The café will confirm your delivery fee and update your tracking page.</p>
               } @else {
-                <label>Table number <input name="table" [(ngModel)]="table" required maxlength="20"></label>
+                <fieldset>
+                  <legend>When would you like your table order?</legend>
+                  <div class="radio-row">
+                    <label><input type="radio" name="timing" [(ngModel)]="timing" value="now"> Order now</label>
+                    <label><input type="radio" name="timing" [(ngModel)]="timing" value="preorder"> Pre-order</label>
+                  </div>
+                </fieldset>
+                @if (timing === 'preorder') {
+                  <div class="form-row">
+                    <label>Pre-order date <input type="date" name="preorderDate" [min]="today" [(ngModel)]="preorderDate" required></label>
+                    <label>Pre-order time (Bhutan time) <input type="time" name="preorderTime" [(ngModel)]="preorderTime" required></label>
+                  </div>
+                  <p class="form-help">The café will confirm your pre-order on the tracking page.</p>
+                }
+                <label>Table number{{ timing === 'preorder' ? ' (optional)' : '' }}
+                  <input name="table" [(ngModel)]="table" [required]="timing === 'now'" maxlength="20">
+                </label>
               }
               <label>Order notes (optional) <textarea name="notes" [(ngModel)]="notes" maxlength="500" rows="3"></textarea></label>
               @if (error()) { <p role="alert" class="notice error">{{ error() }}</p> }
-              <button class="button button-gold" type="submit" [disabled]="busy()">{{ busy() ? 'Sending…' : 'Submit order' }}</button>
+              <button class="button button-gold" type="submit" [disabled]="busy()">{{ busy() ? 'Sending…' : (isPreorder ? 'Submit pre-order' : 'Submit order') }}</button>
             </form>
           </section>
           <aside class="panel summary" aria-labelledby="summary-title">
@@ -68,7 +84,11 @@ export class Checkout {
   protected readonly money = money;
   protected readonly busy = signal(false);
   protected readonly error = signal('');
+  protected readonly today = bhutanLocalTime().slice(0, 10);
   protected mode: OrderMode = 'table';
+  protected timing: 'now' | 'preorder' = 'now';
+  protected preorderDate = '';
+  protected preorderTime = '';
   protected name = '';
   protected phone = '';
   protected table = '';
@@ -77,16 +97,24 @@ export class Checkout {
   private readonly router = inject(Router);
   private readonly submission = new Submission();
 
+  protected get isPreorder() { return this.mode === 'table' && this.timing === 'preorder'; }
+
   protected async submit() {
     if (this.busy()) return;
     this.error.set('');
     this.busy.set(true);
     try {
+      const scheduledFor = this.isPreorder ? this.preorderDate + 'T' + this.preorderTime : null;
+      if (scheduledFor && (!this.preorderDate || !this.preorderTime || scheduledFor <= bhutanLocalTime())) {
+        this.error.set('Choose a future date and time in Bhutan for your pre-order.');
+        return;
+      }
       const payload = {
         mode: this.mode,
         name: this.name,
         location: this.mode === 'table' ? this.table : this.address,
         phone: this.mode === 'delivery' ? this.phone : undefined,
+        scheduledFor,
         notes: this.notes,
         items: this.cart.lines().map(({ id, price, quantity }) => ({ id, price, quantity }))
       };

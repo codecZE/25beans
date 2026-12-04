@@ -1,13 +1,15 @@
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, computed, signal } from '@angular/core';
 import { FormsModule, type NgForm } from '@angular/forms';
 import {
-  categories, functionLabels, orderFlows, orderLabels, type MenuOption, type OrderStatus, type Page,
-  type StaffEnquiry, type StaffOrder
+  categories, functionLabels, groupMenu, menuPhotoRoute, orderFlows, orderLabels, originalMenuPhoto,
+  type MenuEditorData, type MenuOption, type OrderStatus, type Page, type StaffEnquiry, type StaffOrder
 } from '../../shared/models';
 import { api, errorText, money, RequestError } from './api';
+import { prepareMenuPhoto } from './menu-photo';
 
 @Component({
-  imports: [FormsModule],
+  imports: [FormsModule, NgTemplateOutlet],
   template: `
     <section class="interior wrap">
       <p class="eyebrow">25 Beans Coffee</p>
@@ -36,7 +38,7 @@ import { api, errorText, money, RequestError } from './api';
         <div class="staff-controls">
           @if (section() === 'menu') {
             <label>Category
-              <select [ngModel]="category()" (ngModelChange)="category.set($event)" name="category">
+              <select [ngModel]="category()" (ngModelChange)="category.set($event)" [disabled]="busy()" name="category">
                 @for (group of categories; track group) { <option>{{ group }}</option> }
               </select>
             </label>
@@ -52,28 +54,65 @@ import { api, errorText, money, RequestError } from './api';
         @if (busy()) { <p role="status">Working…</p> }
 
         @if (section() === 'menu') {
+          <section class="panel printed-photo">
+            <h2>Printed menu</h2>
+            <p class="form-help">Upload the image customers open from “View the printed menu”.</p>
+            <ng-container [ngTemplateOutlet]="photoEditor" [ngTemplateOutletContext]="{
+              target: 'printed', image: printedImage(), label: 'Printed menu'
+            }"></ng-container>
+          </section>
           <div class="staff-grid">
             @for (item of visibleMenu(); track item.id) {
               <article class="panel">
                 <h2>{{ item.name }}</h2>
-                @if (item.variant !== 'Regular') { <p>{{ item.variant }}</p> }
-                <form ngNativeValidate #edit="ngForm" (ngSubmit)="saveMenu(item, edit)">
-                  <label>Price in Nu. (leave blank when unknown)
-                    <input name="price" type="number" min="0" max="100000" [ngModel]="item.price">
-                  </label>
-                  <label class="check-label"><input name="available" type="checkbox" [ngModel]="!!item.available"> Available</label>
-                  <button class="button button-gold" type="submit" [disabled]="busy() || edit.invalid">Save item</button>
-                </form>
+                <ng-container [ngTemplateOutlet]="photoEditor" [ngTemplateOutletContext]="{
+                  target: item.id, image: item.image, label: item.name
+                }"></ng-container>
+                @for (option of item.options; track option.id) {
+                  <form class="menu-edit-variant" ngNativeValidate #edit="ngForm" (ngSubmit)="saveMenu(option, edit)">
+                    @if (option.variant !== 'Regular') { <h3>{{ option.variant }}</h3> }
+                    <label>Price in Nu. (leave blank when unknown)
+                      <input name="price" type="number" min="0" max="100000" [ngModel]="option.price">
+                    </label>
+                    <label class="check-label"><input name="available" type="checkbox" [ngModel]="!!option.available"> Available</label>
+                    <button class="button button-gold" type="submit" [disabled]="busy() || edit.invalid">
+                      {{ option.variant === 'Regular' ? 'Save item' : 'Save ' + option.variant.toLowerCase() + ' option' }}
+                    </button>
+                  </form>
+                }
               </article>
             }
           </div>
+          <ng-template #photoEditor let-target="target" let-image="image" let-label="label">
+            <div class="menu-photo-editor">
+              @if (image) {
+                <a [href]="image" target="_blank" rel="noopener" [attr.aria-label]="'Open current picture for ' + label">
+                  <img [src]="image" alt="" loading="lazy" width="110" height="90">
+                </a>
+              }
+              <form ngNativeValidate (ngSubmit)="savePhoto(target, picture, label)">
+                <label>Picture for {{ label }}
+                  <input #picture type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" required [disabled]="busy()">
+                </label>
+                <div class="action-row">
+                  <button type="submit" class="button button-outline" [disabled]="busy()">Upload picture</button>
+                  @if (image?.startsWith(menuPhotoRoute)) {
+                    <button type="button" class="button button-outline" [disabled]="busy()" (click)="removePhoto(target, label)">Remove upload</button>
+                  }
+                </div>
+              </form>
+            </div>
+          </ng-template>
         } @else if (section() === 'orders') {
           <div class="staff-grid">
             @for (item of orders(); track item.code) {
               <article class="panel">
                 <p class="eyebrow">{{ item.mode === 'table' ? 'Table service' : 'Delivery' }} · {{ orderLabels[item.status] }}</p>
                 <h2>{{ item.name }}</h2>
-                <p>{{ item.mode === 'table' ? 'Table ' : '' }}{{ item.location }} @if (item.phone) { · <a [href]="'tel:' + item.phone">{{ item.phone }}</a> }</p>
+                <p>{{ item.mode === 'table' ? (item.location ? 'Table ' + item.location : 'Table to be assigned') : item.location }} @if (item.phone) { · <a [href]="'tel:' + item.phone">{{ item.phone }}</a> }</p>
+                @if (item.scheduled_for; as scheduled) {
+                  <p><strong>Pre-order</strong> · <time [attr.datetime]="scheduled + '+06:00'">{{ scheduled.replace('T', ' at ') }} (Bhutan time)</time></p>
+                }
                 @if (item.notes) { <p class="customer-note">{{ item.notes }}</p> }
                 @for (line of item.items; track line.id) {
                   <div class="summary-line"><span>{{ line.quantity }} × {{ line.name }} @if (line.variant !== 'Regular') { ({{ line.variant }}) }</span><strong>{{ money(line.quantity * line.price) }}</strong></div>
@@ -157,9 +196,11 @@ export class Staff {
   protected readonly orders = signal<StaffOrder[]>([]);
   protected readonly enquiries = signal<StaffEnquiry[]>([]);
   protected readonly menu = signal<MenuOption[]>([]);
+  protected readonly printedImage = signal(originalMenuPhoto);
+  protected readonly menuPhotoRoute = menuPhotoRoute;
   protected readonly categories = categories;
   protected readonly category = signal<typeof categories[number]>('Espresso');
-  protected readonly visibleMenu = computed(() => this.menu().filter(item => item.category === this.category()));
+  protected readonly visibleMenu = computed(() => groupMenu(this.menu(), this.category()));
   protected readonly money = money;
   protected readonly orderLabels = orderLabels;
   protected readonly functionLabels = functionLabels;
@@ -203,6 +244,7 @@ export class Staff {
     this.orders.set([]);
     this.enquiries.set([]);
     this.menu.set([]);
+    this.printedImage.set(originalMenuPhoto);
     this.page.set(0);
     this.hasMore.set(false);
     this.view.set('active');
@@ -212,7 +254,9 @@ export class Staff {
   private async load() {
     const section = this.section();
     if (section === 'menu') {
-      this.menu.set(await api<MenuOption[]>('menu'));
+      const result = await api<MenuEditorData>('staff/menu');
+      this.menu.set(result.options);
+      this.printedImage.set(result.printedImage);
       return;
     }
     const url = `staff/${section}?view=${this.view()}&page=${this.page()}`;
@@ -296,6 +340,27 @@ export class Staff {
       await api('staff/menu/' + item.id, 'PATCH', { price: form.value.price ?? null, available: form.value.available });
       await this.load();
       this.message.set(item.name + ' updated.');
+    });
+  }
+
+  protected savePhoto(target: string, field: HTMLInputElement, label: string) {
+    const file = field.files?.[0];
+    if (!file) return;
+    return this.run(async () => {
+      const picture = await prepareMenuPhoto(file, target === 'printed');
+      await api('staff/menu-images/' + target, 'PUT', picture);
+      field.value = '';
+      await this.load();
+      this.message.set(label + ' picture saved.');
+    });
+  }
+
+  protected removePhoto(target: string, label: string) {
+    if (!window.confirm('Remove the uploaded picture for ' + label + '?')) return;
+    return this.run(async () => {
+      await api('staff/menu-images/' + target, 'DELETE');
+      await this.load();
+      this.message.set(label + ' upload removed.');
     });
   }
 }

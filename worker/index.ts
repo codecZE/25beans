@@ -1,4 +1,7 @@
-import { orderFlows, type MenuOption, type OrderLine, type OrderMode, type StaffEnquiry, type StaffOrder } from '../shared/models';
+import {
+  bhutanLocalTime, menuPhotoLimit, menuPhotoRoute, orderFlows, originalMenuPhoto, type MenuOption, type OrderLine,
+  type OrderMode, type StaffEnquiry, type StaffOrder
+} from '../shared/models';
 
 interface Env {
   ASSETS: Fetcher;
@@ -20,6 +23,7 @@ const encoder = new TextEncoder();
 const pageSize = 30;
 const terminalOrders = "'served', 'delivered', 'cancelled'";
 const terminalEnquiries = "'booked', 'declined'";
+const menuPhotoTarget = /^[a-z0-9-]{1,80}$/;
 
 function json(payload: unknown, status = 200, headers: Record<string, string> = {}) {
   return Response.json(payload, {
@@ -41,31 +45,46 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-async function body(request: Request) {
-  if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
-    throw new ApiError(415, 'Use a JSON request.');
-  }
+function requireSameOrigin(request: Request) {
   const origin = request.headers.get('Origin');
   if ((origin && origin !== new URL(request.url).origin) || request.headers.get('Sec-Fetch-Site') === 'cross-site') {
     throw new ApiError(403, 'Submit this form from the 25 Beans website.');
   }
+}
+
+async function bodyBytes(request: Request, maximum: number, tooLarge: string) {
+  if (Number(request.headers.get('Content-Length')) > maximum) throw new ApiError(413, tooLarge);
   const reader = request.body?.getReader();
   if (!reader) throw new ApiError(400, 'Enter valid form details.');
   let bytes = 0;
-  let input = '';
-  const decoder = new TextDecoder();
+  const chunks: Uint8Array[] = [];
   while (true) {
     const chunk = await reader.read();
     if (chunk.done) break;
     bytes += chunk.value.byteLength;
-    if (bytes > 16_384) {
+    if (bytes > maximum) {
       await reader.cancel();
-      throw new ApiError(413, 'This form is too long.');
+      throw new ApiError(413, tooLarge);
     }
-    input += decoder.decode(chunk.value, { stream: true });
+    chunks.push(chunk.value);
   }
+  const data = new Uint8Array(bytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return data;
+}
+
+async function body(request: Request) {
+  if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') {
+    throw new ApiError(415, 'Use a JSON request.');
+  }
+  requireSameOrigin(request);
+  const data = await bodyBytes(request, 16_384, 'This form is too long.');
   try {
-    return object(JSON.parse(input + decoder.decode()) as unknown);
+    return object(JSON.parse(new TextDecoder().decode(data)) as unknown);
   } catch {
     throw new ApiError(400, 'Enter valid form details.');
   }
@@ -169,8 +188,15 @@ async function createOrder(request: Request, env: Env) {
 
   const mode = input['mode'];
   if (mode !== 'table' && mode !== 'delivery') throw new ApiError(400, 'Choose table service or delivery.');
+  const scheduled = field(input, 'scheduledFor', 'pre-order date and time', 16, false);
+  if (scheduled) {
+    const [date, time, ...extra] = scheduled.split('T');
+    if (mode !== 'table' || !time || extra.length) throw new ApiError(400, 'Choose a date and time for a table pre-order.');
+    validateDate(date, time);
+    if (scheduled <= bhutanLocalTime()) throw new ApiError(400, 'Choose a future time in Bhutan for your pre-order.');
+  }
   const name = field(input, 'name', 'name', 80);
-  const location = field(input, 'location', mode === 'table' ? 'table number' : 'delivery address', mode === 'table' ? 20 : 300);
+  const location = field(input, 'location', mode === 'table' ? 'table number' : 'delivery address', mode === 'table' ? 20 : 300, !scheduled);
   const notes = field(input, 'notes', 'order note', 500, false);
   const phone = mode === 'delivery' ? phoneField(input) : null;
   const items = input['items'];
@@ -203,15 +229,15 @@ async function createOrder(request: Request, env: Env) {
   const code = crypto.randomUUID().replaceAll('-', '');
   const now = Date.now();
   const result = await env.DB.prepare(`
-    INSERT INTO orders (code, request_id, mode, name, phone, location, notes, items, subtotal, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING
-  `).bind(code, key, mode, name, phone, location, notes || null, JSON.stringify(snapshots), subtotal, now, now).run();
+    INSERT INTO orders (code, request_id, mode, name, phone, location, notes, items, subtotal, scheduled_for, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING
+  `).bind(code, key, mode, name, phone, location, notes || null, JSON.stringify(snapshots), subtotal, scheduled || null, now, now).run();
   return json({ code: result.meta.changes ? code : await existingCode(env.DB, 'orders', key) }, result.meta.changes ? 201 : 200);
 }
 
 async function trackOrder(env: Env, code: string) {
   const row = await env.DB.prepare(`
-    SELECT code, mode, status, items, subtotal, delivery_fee, created_at FROM orders WHERE code = ?
+    SELECT code, mode, status, items, subtotal, delivery_fee, scheduled_for, created_at FROM orders WHERE code = ?
   `).bind(code).first();
   if (!row) throw new ApiError(404, 'Order reference not found.');
   return json({ ...row, items: JSON.parse(String(row['items'])) });
@@ -221,7 +247,7 @@ function validateDate(date: string, time: string) {
   const parsed = new Date(`${date}T00:00:00Z`);
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(parsed.getTime()) &&
     parsed.toISOString().slice(0, 10) === date;
-  const bhutanToday = new Date(Date.now() + 6 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const bhutanToday = bhutanLocalTime().slice(0, 10);
   if (!validDate || date < bhutanToday || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
     throw new ApiError(400, 'Choose today or a future date and enter a start time.');
   }
@@ -330,6 +356,81 @@ async function updateEnquiry(request: Request, env: Env, code: string) {
   return json({ updated: true });
 }
 
+function photoUrl(target: string, revision: string) {
+  return menuPhotoRoute + target + '?v=' + revision;
+}
+
+async function menuOptions(db: D1Database) {
+  const { results } = await db.prepare(`
+    SELECT menu_options.*, menu_photos.revision AS photo_revision
+    FROM menu_options LEFT JOIN menu_photos ON menu_photos.target = menu_options.item_id
+    ORDER BY position
+  `).all<MenuOption & { photo_revision: string | null }>();
+  return results.map(({ photo_revision, ...option }) => ({
+    ...option,
+    image: photo_revision ? photoUrl(option.item_id, photo_revision) : option.image
+  }));
+}
+
+async function editorMenu(db: D1Database) {
+  const [options, revision] = await Promise.all([
+    menuOptions(db),
+    db.prepare("SELECT revision FROM menu_photos WHERE target = 'printed'").first<string>('revision')
+  ]);
+  return json({ options, printedImage: revision ? photoUrl('printed', revision) : originalMenuPhoto });
+}
+
+async function publicMenuPhoto(db: D1Database, url: URL, target: string) {
+  const photo = await db.prepare('SELECT content_type, revision, data FROM menu_photos WHERE target = ?')
+    .bind(target).first<{ content_type: string; revision: string; data: number[] }>();
+  if (photo) {
+    return new Response(Uint8Array.from(photo.data), {
+      headers: {
+        'Content-Type': photo.content_type,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': url.searchParams.get('v') === photo.revision ? 'public, max-age=3600' : 'no-store'
+      }
+    });
+  }
+  const original = target === 'printed' ? originalMenuPhoto : await db.prepare(
+    'SELECT image FROM menu_options WHERE item_id = ? AND image IS NOT NULL ORDER BY position LIMIT 1'
+  ).bind(target).first<string>('image');
+  if (original) return new Response(null, { status: 302, headers: { Location: original, 'Cache-Control': 'no-store' } });
+  throw new ApiError(404, 'This menu photo does not exist.');
+}
+
+function isImage(data: Uint8Array, type: string) {
+  if (type === 'image/jpeg') return [255, 216, 255].every((byte, index) => data[index] === byte);
+  if (type === 'image/png') return [137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => data[index] === byte);
+  return data.length >= 20 &&
+    String.fromCharCode(...data.subarray(0, 4)) === 'RIFF' &&
+    String.fromCharCode(...data.subarray(8, 15)) === 'WEBPVP8';
+}
+
+async function updateMenuPhoto(request: Request, env: Env, target: string) {
+  requireSameOrigin(request);
+  await limit(request, env.WRITE_LIMIT, 'menu-photos');
+  if (target !== 'printed' && !await env.DB.prepare('SELECT 1 FROM menu_options WHERE item_id = ? LIMIT 1').bind(target).first()) {
+    throw new ApiError(404, 'Menu item not found.');
+  }
+  if (request.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM menu_photos WHERE target = ?').bind(target).run();
+    return json({ updated: true });
+  }
+  const type = request.headers.get('Content-Type');
+  if (type !== 'image/jpeg' && type !== 'image/png' && type !== 'image/webp') {
+    throw new ApiError(415, 'Choose a JPEG, PNG or WebP picture.');
+  }
+  const data = await bodyBytes(request, menuPhotoLimit, 'The picture is too large. Choose a smaller image.');
+  if (!isImage(data, type)) throw new ApiError(400, 'This file is not a valid picture.');
+  await env.DB.prepare(`
+    INSERT INTO menu_photos (target, content_type, data, revision) VALUES (?, ?, ?, ?)
+    ON CONFLICT(target) DO UPDATE SET content_type = excluded.content_type,
+      data = excluded.data, revision = excluded.revision
+  `).bind(target, type, data, crypto.randomUUID()).run();
+  return json({ updated: true });
+}
+
 async function staff(request: Request, env: Env, url: URL, parts: string[]) {
   const [section, id] = parts;
   const method = request.method;
@@ -356,6 +457,10 @@ async function staff(request: Request, env: Env, url: URL, parts: string[]) {
   if (section === 'functions' && !id && method === 'GET') return staffList(env, url, 'enquiries');
   if (section === 'orders' && id && orderCode.test(id) && method === 'PATCH') return updateOrder(request, env, id);
   if (section === 'functions' && id && orderCode.test(id) && method === 'PATCH') return updateEnquiry(request, env, id);
+  if (section === 'menu' && !id && method === 'GET') return editorMenu(env.DB);
+  if (section === 'menu-images' && id && menuPhotoTarget.test(id) && (method === 'PUT' || method === 'DELETE')) {
+    return updateMenuPhoto(request, env, id);
+  }
   if (section === 'menu' && id && method === 'PATCH') {
     const input = await body(request);
     const price = input['price'] === null ? null : integer(input['price'], 'menu price', 0, 100_000);
@@ -377,9 +482,9 @@ export default {
       const [section, id, action, ...rest] = url.pathname.slice(5).split('/');
       const method = request.method;
       if (!rest.length) {
-        if (section === 'menu' && !id && method === 'GET') {
-          const { results } = await env.DB.prepare('SELECT * FROM menu_options ORDER BY position').all<MenuOption>();
-          return json(results);
+        if (section === 'menu' && !id && method === 'GET') return json(await menuOptions(env.DB));
+        if (section === 'menu-images' && id && !action && menuPhotoTarget.test(id) && method === 'GET') {
+          return await publicMenuPhoto(env.DB, url, id);
         }
         if (section === 'orders' && !id && method === 'POST') return await createOrder(request, env);
         if (section === 'orders' && id && !action && orderCode.test(id) && method === 'GET') return await trackOrder(env, id);
