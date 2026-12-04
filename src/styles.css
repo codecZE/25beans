@@ -180,6 +180,9 @@ input[type='radio'], input[type='checkbox'] { accent-color: var(--gold); }
 .quote p { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: .45rem; }
 .staff-controls { display: flex; align-items: end; justify-content: space-between; flex-wrap: wrap; gap: .75rem; margin-bottom: 1rem; }
 .staff-controls .category-bar { margin-bottom: 0; }
+.order-notifications { display: flex; gap: .85rem 1.5rem; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.order-notifications h2 { font-size: 1.35rem; margin-bottom: .3rem; }
+.order-notifications .notice { margin-top: .6rem; }
 .staff-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .staff-grid .panel { overflow-wrap: anywhere; }
 .staff-grid .panel p + p { margin-top: .4rem; }

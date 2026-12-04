@@ -3,6 +3,8 @@
   Referrer-Policy: no-referrer
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+/order-notifications-sw.js
+  Cache-Control: no-cache
 /staff
   X-Robots-Tag: noindex
 /track/*

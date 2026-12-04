@@ -2,10 +2,12 @@ import {
   bhutanLocalTime, menuPhotoLimit, menuPhotoRoute, orderFlows, originalMenuPhoto, type MenuOption, type OrderLine,
   type OrderMode, type StaffEnquiry, type StaffOrder
 } from '../shared/models';
+import {
+  notifyNewOrder, pushDevice, pushEndpoint, pushKeys, removePushDevice, savePushDevice, testPush, type OrderPushEnv
+} from './order-push';
 
-interface Env {
+interface Env extends OrderPushEnv {
   ASSETS: Fetcher;
-  DB: D1Database;
   STAFF_PASSWORD?: string;
   LOGIN_LIMIT: RateLimit;
   WRITE_LIMIT: RateLimit;
@@ -179,7 +181,7 @@ async function existingCode(db: D1Database, table: 'orders' | 'enquiries', key: 
   return db.prepare(`SELECT code FROM ${table} WHERE request_id = ?`).bind(key).first<string>('code');
 }
 
-async function createOrder(request: Request, env: Env) {
+async function createOrder(request: Request, env: Env, ctx: ExecutionContext) {
   await limit(request, env.WRITE_LIMIT, 'orders');
   const input = await body(request);
   const key = idempotencyKey(input);
@@ -232,6 +234,10 @@ async function createOrder(request: Request, env: Env) {
     INSERT INTO orders (code, request_id, mode, name, phone, location, notes, items, subtotal, scheduled_for, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(request_id) DO NOTHING
   `).bind(code, key, mode, name, phone, location, notes || null, JSON.stringify(snapshots), subtotal, scheduled || null, now, now).run();
+  const keys = pushKeys(env);
+  if (result.meta.changes && keys) {
+    ctx.waitUntil(notifyNewOrder(env.DB, keys).catch(() => console.error('Could not send new-order notifications.')));
+  }
   return json({ code: result.meta.changes ? code : await existingCode(env.DB, 'orders', key) }, result.meta.changes ? 201 : 200);
 }
 
@@ -431,6 +437,38 @@ async function updateMenuPhoto(request: Request, env: Env, target: string) {
   return json({ updated: true });
 }
 
+async function staffPush(request: Request, env: Env, action?: string) {
+  const method = request.method;
+  const keys = pushKeys(env);
+  if (method === 'GET' && !action) return json({ publicKey: keys?.publicKey ?? null });
+  if (method === 'DELETE' && !action) {
+    const endpoint = pushEndpoint((await body(request))['endpoint']);
+    if (!endpoint) throw new ApiError(400, 'This browser’s notification subscription is invalid.');
+    await removePushDevice(env.DB, endpoint);
+    return json({ enabled: false });
+  }
+  if (method === 'POST' && (!action || action === 'test')) {
+    if (!keys) throw new ApiError(503, 'Order notifications have not been set up yet.');
+    await limit(request, env.WRITE_LIMIT, 'order-notifications');
+    const input = await body(request);
+    if (action === 'test') {
+      const endpoint = pushEndpoint(input['endpoint']);
+      if (!endpoint) throw new ApiError(400, 'This browser’s notification subscription is invalid.');
+      const sent = await testPush(env.DB, keys, endpoint);
+      if (sent === null) throw new ApiError(404, 'Turn on notifications for this browser first.');
+      if (!sent) throw new ApiError(502, 'The browser’s push service did not accept the test. Try turning notifications off and on again.');
+      return json({ sent: true });
+    }
+    const device = pushDevice(input);
+    if (!device) throw new ApiError(400, 'This browser did not provide a supported notification subscription.');
+    if (!await savePushDevice(env.DB, keys.publicKey, device)) {
+      throw new ApiError(409, 'Order notifications are already on for 20 devices. Turn them off on one before adding another.');
+    }
+    return json({ enabled: true });
+  }
+  throw new ApiError(404, 'This page does not exist.');
+}
+
 async function staff(request: Request, env: Env, url: URL, parts: string[]) {
   const [section, id] = parts;
   const method = request.method;
@@ -452,6 +490,7 @@ async function staff(request: Request, env: Env, url: URL, parts: string[]) {
     return json({ signedIn: false }, 200, { 'Set-Cookie': sessionCookie(request, '', 0) });
   }
   await requireStaff(request, env);
+  if (section === 'push') return staffPush(request, env, id);
   if (section === 'session' && !id && method === 'GET') return json({ signedIn: true });
   if (section === 'orders' && !id && method === 'GET') return staffList(env, url, 'orders');
   if (section === 'functions' && !id && method === 'GET') return staffList(env, url, 'enquiries');
@@ -474,7 +513,7 @@ async function staff(request: Request, env: Env, url: URL, parts: string[]) {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname !== '/api' && !url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
 
@@ -486,7 +525,7 @@ export default {
         if (section === 'menu-images' && id && !action && menuPhotoTarget.test(id) && method === 'GET') {
           return await publicMenuPhoto(env.DB, url, id);
         }
-        if (section === 'orders' && !id && method === 'POST') return await createOrder(request, env);
+        if (section === 'orders' && !id && method === 'POST') return await createOrder(request, env, ctx);
         if (section === 'orders' && id && !action && orderCode.test(id) && method === 'GET') return await trackOrder(env, id);
         if (section === 'functions' && !id && method === 'POST') return await createEnquiry(request, env);
         if (section === 'functions' && id && orderCode.test(id)) {

@@ -7,4 +7,5 @@
 !.dev.vars.example
 .env
 .env.*
+.push-secrets.json
 *.log

@@ -1,24 +1,32 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "25beans",
+  "name": "25",
   "main": "worker/index.ts",
   "compatibility_date": "2026-12-03",
   "assets": {
     "binding": "ASSETS",
     "directory": "./dist/25beans/browser",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api", "/api/*"]
+    "run_worker_first": ["/api", "/api/*"],
   },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "25beans",
       "database_id": "e6ad5ed3-4e96-4c07-b1e4-4a88527e8304",
-      "migrations_dir": "migrations"
-    }
+      "migrations_dir": "migrations",
+    },
   ],
   "ratelimits": [
-    { "name": "LOGIN_LIMIT", "namespace_id": "252501", "simple": { "limit": 5, "period": 60 } },
-    { "name": "WRITE_LIMIT", "namespace_id": "252502", "simple": { "limit": 20, "period": 60 } }
-  ]
+    {
+      "name": "LOGIN_LIMIT",
+      "namespace_id": "252501",
+      "simple": { "limit": 5, "period": 60 },
+    },
+    {
+      "name": "WRITE_LIMIT",
+      "namespace_id": "252502",
+      "simple": { "limit": 20, "period": 60 },
+    },
+  ],
 }

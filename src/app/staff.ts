@@ -7,9 +7,10 @@ import {
 } from '../../shared/models';
 import { api, errorText, money, RequestError } from './api';
 import { prepareMenuPhoto } from './menu-photo';
+import { OrderNotifications } from './order-notifications';
 
 @Component({
-  imports: [FormsModule, NgTemplateOutlet],
+  imports: [FormsModule, NgTemplateOutlet, OrderNotifications],
   template: `
     <section class="interior wrap">
       <p class="eyebrow">25 Beans Coffee</p>
@@ -26,6 +27,7 @@ import { prepareMenuPhoto } from './menu-photo';
           </form>
         </div>
       } @else {
+        <beans-order-notifications (newOrder)="refreshForNewOrder()" (openOrders)="changeSection('orders')"></beans-order-notifications>
         <div class="staff-controls">
           <div class="category-bar" aria-label="Staff sections">
             <button class="category" type="button" [attr.aria-pressed]="section() === 'orders'" [disabled]="busy()" (click)="changeSection('orders')">Orders</button>
@@ -273,6 +275,10 @@ export class Staff {
 
   protected refresh() { return this.run(() => this.load()); }
 
+  protected refreshForNewOrder() {
+    if (this.section() === 'orders' && this.view() === 'active' && this.page() === 0) void this.refresh();
+  }
+
   protected login() {
     return this.run(async () => {
       await api('staff/login', 'POST', { password: this.password });
@@ -290,6 +296,7 @@ export class Staff {
   }
 
   protected changeSection(section: 'orders' | 'functions' | 'menu') {
+    if (this.busy()) return;
     this.section.set(section);
     this.changeView('active');
   }

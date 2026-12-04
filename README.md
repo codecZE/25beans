@@ -30,3 +30,19 @@ Run `npm run typecheck` to check the Worker and `npm test` with the local site r
 - **Menu.** The initial menu uses the published drinks prices in Bhutanese ngultrum. Pastries and signature food say “Ask in café” until a staff member sets a price in the dashboard. In **Staff → Menu**, upload a JPEG, PNG or WebP for the printed menu or for an individual item. Item pictures apply to every option for that item. Removing an upload restores the original picture if there was one. Update listed prices in the editor when the printed menu changes.
 - **Orders.** Customers can order at their table immediately or choose a date and time in Bhutan for a table pre-order. Table numbers are optional for pre-orders. The requested time appears for staff and on the customer’s tracking page. Delivery customers provide an address and phone number, and staff enter the fee at confirmation.
 - **Functions.** Staff send a quote through the dashboard. The customer reviews and responds from their tracking link, then staff confirm the booking. Orders and function requests are handled in the dashboard.
+
+## New-order notifications
+
+Generate the Web Push keys once and deploy them with the app. Use the live site's HTTPS origin in the first command.
+
+```sh
+npm ci
+npm run notifications:keys -- https://25.beanss.workers.dev
+npm run deploy -- --secrets-file .push-secrets.json
+```
+
+The deploy script applies the subscription migration to the existing D1 database. Keep a private copy of `.push-secrets.json`. Future deployments can use `npm run deploy` normally. If the keys change, each device will need to subscribe again.
+
+Sign in to **Staff** on each device that should receive alerts, choose **Enable order notifications**, then check **Send test notification**. On iPhone and iPad, add 25 Beans to the Home Screen in Safari and open that installed web app before enabling alerts.
+
+The browser can receive alerts when a table, pre-order or delivery order is saved, including while the dashboard tab is closed. Delivery depends on the browser and device’s notification settings. Alerts stay enabled on that browser until staff turn them off in the dashboard or revoke the site permission.
